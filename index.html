@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Student Wellness Evaluation Task Manager</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100">
+<div id="root"></div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-app.js";
+import { getDatabase, ref, set, push, onValue, remove, update } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-database.js";
+
+/* ---------------- Firebase ---------------- */
+
+const firebaseConfig = {
+    apiKey: "AIzaSyBNGWGQMRSHr-2-i2YN6R12Uj4XhbKBolI",
+    authDomain: "wellness-student.firebaseapp.com",
+    databaseURL: "https://wellness-student-default-rtdb.firebaseio.com",
+    projectId: "wellness-student",
+    storageBucket: "wellness-student.firebasestorage.app",
+    messagingSenderId: "63000652168",
+    appId: "1:63000652168:web:adceba5425f5acb4a7f23d"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+
+/* ---------------- Global State ---------------- */
+
+window.appState = {
+    tasks: [],
+    viewMode: "list",
+    editingTaskId: null,
+    calendarMonth: new Date().getMonth(),
+    calendarYear: new Date().getFullYear()
+};
+
+/* ---------------- Init ---------------- */
+
+window.addEventListener("DOMContentLoaded", () => {
+    renderApp();   // 🔑 render immediately
+    loadTasks();   // then hydrate from Firebase
+});
+
+/* ---------------- Data ---------------- */
+
+function loadTasks() {
+    try {
+        const tasksRef = ref(db, "tasks");
+        onValue(tasksRef, snap => {
+            const data = snap.val() || {};
+            window.appState.tasks = Object.keys(data).map(id => ({ id, ...data[id] }));
+            renderApp();
+        });
+    } catch (err) {
+        console.error("Firebase load failed:", err);
+        renderApp();
+    }
+}
+
+/* ---------------- Render ---------------- */
+
+function renderApp() {
+    document.getElementById("root").innerHTML = generateHTML();
+    attachEventListeners();
+}
+
+function generateHTML() {
+    const tasks = window.appState.tasks;
+
+    const completed = tasks.filter(t => t.status === "Completed").length;
+    const inProgress = tasks.filter(t => t.status === "In Progress").length;
+
+    const view =
+        window.appState.viewMode === "calendar"
+            ? generateCalendarView(tasks)
+            : generateListView(tasks);
+
+    return `
+    <div class="max-w-7xl mx-auto p-6">
+        <h1 class="text-3xl font-bold mb-6">Student Wellness Program Evaluation</h1>
+
+        <div class="grid grid-cols-3 gap-4 mb-6">
+            <div class="bg-green-50 p-4 rounded">Completed: ${completed}</div>
+            <div class="bg-blue-50 p-4 rounded">In Progress: ${inProgress}</div>
+            <div class="bg-gray-50 p-4 rounded">Total: ${tasks.length}</div>
+        </div>
+
+        <div class="flex gap-2 mb-6">
+            <button id="listViewBtn" class="px-4 py-2 bg-white border rounded">List</button>
+            <button id="calendarViewBtn" class="px-4 py-2 bg-white border rounded">Calendar</button>
+            <button id="addTaskBtn" class="ml-auto px-4 py-2 bg-blue-600 text-white rounded">Add Task</button>
+        </div>
+
+        <div id="addTaskForm"></div>
+        ${view}
+    </div>`;
+}
+
+/* ---------------- List View ---------------- */
+
+function generateListView(tasks) {
+    if (!tasks.length) {
+        return `<div class="bg-white p-6 rounded shadow">No tasks yet.</div>`;
+    }
+
+    return `
+    <div class="space-y-4">
+        ${tasks.map(t => `
+        <div class="bg-white p-6 rounded shadow">
+            ${window.appState.editingTaskId === t.id
+                ? generateEditForm(t)
+                : generateTaskView(t)}
+        </div>`).join("")}
+    </div>`;
+}
+
+function generateTaskView(task) {
+    return `
+    <h3 class="text-xl font-semibold">${task.title}</h3>
+    <p class="text-gray-600 mb-2">${task.description || ""}</p>
+    <div class="flex gap-2 text-sm mb-2">
+        <span>${task.status || "Not Started"}</span>
+    </div>
+    <div class="flex gap-2">
+        <button class="edit-task text-blue-600" data-id="${task.id}">Edit</button>
+        <button class="delete-task text-red-600" data-id="${task.id}">Delete</button>
+    </div>`;
+}
+
+/* ---------------- Calendar ---------------- */
+
+function generateCalendarView(tasks) {
+    const month = window.appState.calendarMonth;
+    const year = window.appState.calendarYear;
+
+    const days = new Date(year, month + 1, 0).getDate();
+    const first = new Date(year, month, 1).getDay();
+
+    const map = {};
+    tasks.forEach(t => {
+        if (!t.dueDate) return;
+        const d = new Date(t.dueDate);
+        const key = `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;
+        map[key] = map[key] || [];
+        map[key].push(t);
+    });
+
+    let html = `<div class="grid grid-cols-7 gap-2 bg-white p-4 rounded shadow">`;
+    for (let i = 0; i < first; i++) html += `<div></div>`;
+
+    for (let d = 1; d <= days; d++) {
+        const key = `${year}-${month+1}-${d}`;
+        html += `
+        <div class="border p-2 min-h-24">
+            <div class="font-bold">${d}</div>
+            ${(map[key] || []).map(t =>
+                `<div class="text-xs bg-blue-100 mt-1 p-1 cursor-pointer"
+                     onclick="window.viewTaskDetails('${t.id}')">${t.title}</div>`
+            ).join("")}
+        </div>`;
+    }
+    return html + `</div>`;
+}
+
+/* ---------------- Editing ---------------- */
+
+window.viewTaskDetails = id => {
+    window.appState.viewMode = "list";
+    window.appState.editingTaskId = id;
+    renderApp();
+};
+
+function generateEditForm(task) {
+    return `
+    <input id="edit-title-${task.id}" class="border p-2 w-full mb-2" value="${task.title}">
+    <textarea id="edit-desc-${task.id}" class="border p-2 w-full mb-2">${task.description || ""}</textarea>
+    <div class="flex gap-2">
+        <button class="save-task bg-green-600 text-white px-3 py-1 rounded" data-id="${task.id}">Save</button>
+        <button class="cancel-edit bg-gray-300 px-3 py-1 rounded">Cancel</button>
+    </div>`;
+}
+
+/* ---------------- Events ---------------- */
+
+function attachEventListeners() {
+    document.getElementById("addTaskBtn")?.onclick = showAddTaskForm;
+
+    document.getElementById("listViewBtn")?.onclick = () => {
+        window.appState.viewMode = "list";
+        renderApp();
+    };
+
+    document.getElementById("calendarViewBtn")?.onclick = () => {
+        window.appState.viewMode = "calendar";
+        renderApp();
+    };
+
+    document.querySelectorAll(".edit-task").forEach(b =>
+        b.onclick = () => {
+            window.appState.editingTaskId = b.dataset.id;
+            renderApp();
+        });
+
+    document.querySelectorAll(".delete-task").forEach(b =>
+        b.onclick = () => remove(ref(db, `tasks/${b.dataset.id}`)));
+
+    document.querySelectorAll(".save-task").forEach(b =>
+        b.onclick = () => saveTask(b.dataset.id));
+
+    document.querySelectorAll(".cancel-edit").forEach(b =>
+        b.onclick = () => {
+            window.appState.editingTaskId = null;
+            renderApp();
+        });
+}
+
+/* ---------------- Create / Save ---------------- */
+
+function showAddTaskForm() {
+    document.getElementById("addTaskForm").innerHTML = `
+    <div class="bg-white p-4 rounded shadow mb-4">
+        <input id="new-title" class="border p-2 w-full mb-2" placeholder="Title">
+        <button id="save-new" class="bg-blue-600 text-white px-3 py-1 rounded">Save</button>
+    </div>`;
+
+    document.getElementById("save-new").onclick = () => {
+        const title = document.getElementById("new-title").value.trim();
+        if (!title) return alert("Title required");
+        const r = push(ref(db, "tasks"));
+        set(r, { title, status: "Not Started" });
+        document.getElementById("addTaskForm").innerHTML = "";
+    };
+}
+
+function saveTask(id) {
+    update(ref(db, `tasks/${id}`), {
+        title: document.getElementById(`edit-title-${id}`).value,
+        description: document.getElementById(`edit-desc-${id}`).value
+    });
+    window.appState.editingTaskId = null;
+}
+</script>
+</body>
+</html>
